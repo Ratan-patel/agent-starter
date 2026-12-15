@@ -465,6 +465,17 @@ function Chat() {
     [addFiles]
   );
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        textareaRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   const send = useCallback(async () => {
     const text = input.trim();
     if ((!text && attachments.length === 0) || isStreaming) return;
@@ -1010,7 +1021,13 @@ function Chat() {
             )}
           </div>
         </form>
-        <div className="flex justify-center pb-3">
+        <div className="flex items-center justify-center gap-3 pb-3 text-[11px] text-kumo-inactive">
+          <span>
+            {input.length > 0
+              ? `~${Math.ceil(input.length / 4)} tokens · `
+              : ""}
+            Ctrl/Cmd+K focus
+          </span>
           <PoweredByCloudflare href="https://developers.cloudflare.com/agents/" />
         </div>
       </div>

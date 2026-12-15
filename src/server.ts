@@ -14,7 +14,10 @@ import {
   evaluateCalculation,
   formatTimeInZone,
   inspectJsonString,
-  isSafePublicUrl
+  isSafePublicUrl,
+  jsonToTypeScript,
+  parseCronSummary,
+  testRegex
 } from "./helpers";
 
 interface AgentNote {
@@ -22,6 +25,14 @@ interface AgentNote {
   key: string;
   value: string;
   updated_at: string;
+}
+
+interface AgentTask {
+  id: number;
+  title: string;
+  status: string;
+  created_at: string;
+  completed_at: string | null;
 }
 
 export class ChatAgent extends AIChatAgent<Env> {
@@ -36,6 +47,16 @@ export class ChatAgent extends AIChatAgent<Env> {
         key TEXT UNIQUE NOT NULL,
         value TEXT NOT NULL,
         updated_at TEXT NOT NULL
+      )
+    `;
+
+    this.sql`
+      CREATE TABLE IF NOT EXISTS agent_tasks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'open',
+        created_at TEXT NOT NULL,
+        completed_at TEXT
       )
     `;
 
@@ -69,6 +90,12 @@ export class ChatAgent extends AIChatAgent<Env> {
   async getNotes(): Promise<AgentNote[]> {
     return this
       .sql<AgentNote>`SELECT id, key, value, updated_at FROM agent_notes ORDER BY updated_at DESC`;
+  }
+
+  @callable()
+  async getTasks(): Promise<AgentTask[]> {
+    return this
+      .sql<AgentTask>`SELECT id, title, status, created_at, completed_at FROM agent_tasks ORDER BY id DESC`;
   }
 
   async onChatMessage(_onFinish: unknown, options?: OnChatMessageOptions) {
@@ -202,6 +229,90 @@ Use rememberNote / recallNotes when users ask you to remember facts or preferenc
           }
         }),
 
+        addTask: tool({
+          description: "Create a persistent workflow task in SQLite.",
+          inputSchema: z.object({
+            title: z.string().min(1).max(200)
+          }),
+          execute: async ({ title }) => {
+            const now = new Date().toISOString();
+            this.sql`
+              INSERT INTO agent_tasks (title, status, created_at, completed_at)
+              VALUES (${title.trim()}, 'open', ${now}, ${null})
+            `;
+            return { created: true, title: title.trim(), created_at: now };
+          }
+        }),
+
+        listTasks: tool({
+          description:
+            "List persistent tasks, optionally filtered by status ('open' or 'done').",
+          inputSchema: z.object({
+            status: z.enum(["open", "done"]).optional()
+          }),
+          execute: async ({ status }) => {
+            const rows = this
+              .sql<AgentTask>`SELECT id, title, status, created_at, completed_at FROM agent_tasks ORDER BY id DESC`;
+            return status ? rows.filter((t) => t.status === status) : rows;
+          }
+        }),
+
+        completeTask: tool({
+          description: "Mark a persistent SQLite task as done by ID.",
+          inputSchema: z.object({
+            id: z.number().int().positive()
+          }),
+          execute: async ({ id }) => {
+            const now = new Date().toISOString();
+            this.sql`
+              UPDATE agent_tasks SET status = 'done', completed_at = ${now} WHERE id = ${id}
+            `;
+            return { completed: id, completed_at: now };
+          }
+        }),
+
+        deleteTask: tool({
+          description: "Delete a persistent SQLite task by ID.",
+          inputSchema: z.object({
+            id: z.number().int().positive()
+          }),
+          execute: async ({ id }) => {
+            this.sql`DELETE FROM agent_tasks WHERE id = ${id}`;
+            return { deleted: id };
+          }
+        }),
+
+        jsonToTypeScript: tool({
+          description:
+            "Generate TypeScript interface/type definitions from sample JSON.",
+          inputSchema: z.object({
+            jsonText: z.string(),
+            rootName: z.string().optional()
+          }),
+          execute: async ({ jsonText, rootName }) =>
+            jsonToTypeScript(jsonText, rootName)
+        }),
+
+        testRegex: tool({
+          description:
+            "Test a regular expression against text and show matches/groups.",
+          inputSchema: z.object({
+            pattern: z.string(),
+            text: z.string(),
+            flags: z.string().optional()
+          }),
+          execute: async ({ pattern, text, flags }) =>
+            testRegex(pattern, text, flags)
+        }),
+
+        parseCron: tool({
+          description: "Explain a 5-field cron schedule expression.",
+          inputSchema: z.object({
+            expression: z.string()
+          }),
+          execute: async ({ expression }) => parseCronSummary(expression)
+        }),
+
         inspectJson: tool({
           description:
             "Validate JSON text and inspect its top-level type and keys.",
@@ -322,6 +433,15 @@ Use rememberNote / recallNotes when users ask you to remember facts or preferenc
 
 export default {
   async fetch(request: Request, env: Env) {
+    const url = new URL(request.url);
+    if (url.pathname === "/api/health") {
+      return Response.json({
+        ok: true,
+        service: "agent-starter",
+        tools: 19,
+        timestamp: new Date().toISOString()
+      });
+    }
     return (
       (await routeAgentRequest(request, env)) ||
       new Response("Not found", { status: 404 })

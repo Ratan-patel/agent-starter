@@ -91,3 +91,78 @@ export function inspectJsonString(text: string): Record<string, unknown> {
     };
   }
 }
+
+export function jsonToTypeScript(
+  jsonText: string,
+  rootName = "Root"
+): { typescript: string } | { error: string } {
+  const safeName = rootName.replace(/[^A-Za-z0-9_]/g, "") || "Root";
+  try {
+    const parsed: unknown = JSON.parse(jsonText);
+    const inferType = (val: unknown, indent = "  "): string => {
+      if (val === null) return "null";
+      if (Array.isArray(val)) {
+        if (val.length === 0) return "unknown[]";
+        return `${inferType(val[0], indent)}[]`;
+      }
+      if (typeof val === "object") {
+        const entries = Object.entries(val as Record<string, unknown>);
+        if (entries.length === 0) return "Record<string, unknown>";
+        const lines = entries.map(
+          ([k, v]) =>
+            `${indent}${/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(k) ? k : JSON.stringify(k)}: ${inferType(v, indent + "  ")};`
+        );
+        return `{\n${lines.join("\n")}\n${indent.slice(2)}}`;
+      }
+      return typeof val;
+    };
+    const body = inferType(parsed);
+    const ts =
+      parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+        ? `export interface ${safeName} ${body}`
+        : `export type ${safeName} = ${body};`;
+    return { typescript: ts };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Invalid JSON" };
+  }
+}
+
+export function testRegex(
+  pattern: string,
+  text: string,
+  flags = "g"
+):
+  | { count: number; matches: Array<{ match: string; groups: string[] }> }
+  | { error: string } {
+  try {
+    const safeFlags = flags.includes("g") ? flags : `${flags}g`;
+    const rx = new RegExp(pattern, safeFlags);
+    const matches = [...text.matchAll(rx)].slice(0, 50).map((m) => ({
+      match: m[0],
+      groups: m.slice(1)
+    }));
+    return { count: matches.length, matches };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Invalid RegExp" };
+  }
+}
+
+export function parseCronSummary(
+  expr: string
+): Record<string, string> | { error: string } {
+  const parts = expr.trim().split(/\s+/);
+  if (parts.length !== 5) {
+    return {
+      error: "Cron must have 5 space-separated fields: min hour dom month dow."
+    };
+  }
+  const [minute, hour, dayOfMonth, month, dayOfWeek] = parts;
+  return {
+    minute,
+    hour,
+    dayOfMonth,
+    month,
+    dayOfWeek,
+    summary: `Runs at minute=${minute}, hour=${hour}, dom=${dayOfMonth}, month=${month}, dow=${dayOfWeek}`
+  };
+}

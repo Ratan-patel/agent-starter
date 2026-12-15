@@ -4,7 +4,10 @@ import {
   evaluateCalculation,
   formatTimeInZone,
   inspectJsonString,
-  isSafePublicUrl
+  isSafePublicUrl,
+  jsonToTypeScript,
+  parseCronSummary,
+  testRegex
 } from "../src/helpers.ts";
 
 test("isSafePublicUrl blocks loopback, private, and cloud metadata endpoints", () => {
@@ -45,4 +48,22 @@ test("inspectJsonString reports structure and catches invalid JSON", () => {
 
   const invalid = inspectJsonString("{bad");
   assert.equal(invalid.valid, false);
+});
+
+test("jsonToTypeScript, testRegex, and parseCronSummary work cleanly", () => {
+  const tsRes = jsonToTypeScript(
+    '{"id":1,"name":"vajra","tags":["sec"]}',
+    "AgentItem"
+  );
+  assert.ok("typescript" in tsRes);
+  assert.ok(tsRes.typescript.includes("export interface AgentItem"));
+  assert.ok(tsRes.typescript.includes("tags: string[];"));
+
+  const rxRes = testRegex("v(\\d+\\.\\d+)", "VAJRA v2.5 and RATAN v2.2");
+  assert.ok("count" in rxRes);
+  assert.equal(rxRes.count, 2);
+
+  const cronRes = parseCronSummary("0 */6 * * *");
+  assert.ok("summary" in cronRes);
+  assert.equal(cronRes.hour, "*/6");
 });

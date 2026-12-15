@@ -6,7 +6,7 @@
 
 A starter template for building AI chat agents on Cloudflare, powered by the [Agents SDK](https://developers.cloudflare.com/agents/).
 
-Uses Workers AI (no API key required), with live Open-Meteo weather, SQLite durable agent memory (`rememberNote` / `recallNotes` / `deleteNote`), JSON & public-URL tools (with SSRF guard), browser timezone detection, calculations with approval, task scheduling, Markdown chat export, and vision (image input).
+Uses Workers AI (no API key required), with live Open-Meteo weather, SQLite durable agent memory (`rememberNote` / `recallNotes` / `deleteNote`), SQLite task tracker (`addTask` / `listTasks` / `completeTask` / `deleteTask`), JSON inspection & TypeScript schema generation, regex & cron helpers, public-URL tools (with SSRF guard), `/api/health`, browser timezone detection, calculations with approval, task scheduling, Markdown chat export, and vision (image input).
 
 ## Quick start
 
