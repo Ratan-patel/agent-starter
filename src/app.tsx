@@ -37,7 +37,10 @@ import {
   XIcon,
   WrenchIcon,
   PaperclipIcon,
-  ImageIcon
+  ImageIcon,
+  CopyIcon,
+  CheckIcon,
+  DownloadSimpleIcon
 } from "@phosphor-icons/react";
 
 // ── Attachment helpers ────────────────────────────────────────────────
@@ -68,6 +71,26 @@ function fileToDataUri(file: File): Promise<string> {
 }
 
 // ── Small components ──────────────────────────────────────────────────
+
+function CopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-kumo-line text-[11px] text-kumo-subtle hover:bg-kumo-control"
+      onClick={() => {
+        void navigator.clipboard.writeText(text);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1500);
+      }}
+    >
+      {copied ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
+      {copied ? "Copied" : "Copy"}
+    </button>
+  );
+}
+
+// ── Theme toggle ──────────────────────────────────────────────────────
 
 function ThemeToggle() {
   const [dark, setDark] = useState(
@@ -465,6 +488,26 @@ function Chat() {
     if (textareaRef.current) textareaRef.current.style.height = "auto";
   }, [input, attachments, isStreaming, sendMessage]);
 
+  const handleExportMarkdown = useCallback(() => {
+    if (messages.length === 0) return;
+    const lines = messages.map((msg) => {
+      const text = msg.parts
+        .filter((p) => p.type === "text")
+        .map((p) => (p as { type: "text"; text: string }).text)
+        .join("\n");
+      return `## ${msg.role === "user" ? "User" : "Assistant"}\n\n${text}\n`;
+    });
+    const blob = new Blob([lines.join("\n")], {
+      type: "text/markdown;charset=utf-8"
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "agent-chat-export.md";
+    a.click();
+    URL.revokeObjectURL(url);
+  }, [messages]);
+
   return (
     <div
       className="flex flex-col h-screen bg-kumo-elevated relative"
@@ -685,6 +728,14 @@ function Chat() {
             </div>
             <Button
               variant="secondary"
+              icon={<DownloadSimpleIcon size={16} />}
+              disabled={messages.length === 0}
+              onClick={handleExportMarkdown}
+            >
+              Export
+            </Button>
+            <Button
+              variant="secondary"
               icon={<TrashIcon size={16} />}
               onClick={clearHistory}
             >
@@ -704,7 +755,8 @@ function Chat() {
               contents={
                 <div className="flex flex-wrap justify-center gap-2">
                   {[
-                    "What's the weather in Paris?",
+                    "What's the weather in Tokyo?",
+                    "Remember my preferred timezone is Asia/Kolkata",
                     "What timezone am I in?",
                     "Calculate 5000 * 3",
                     "Remind me in 5 minutes to take a break"
@@ -821,7 +873,10 @@ function Chat() {
                     }
 
                     return (
-                      <div key={key} className="flex justify-start">
+                      <div
+                        key={key}
+                        className="flex flex-col items-start gap-1"
+                      >
                         <div className="max-w-[85%] rounded-2xl rounded-bl-md bg-kumo-base text-kumo-default leading-relaxed">
                           <Streamdown
                             className="sd-theme rounded-2xl rounded-bl-md p-3"
@@ -832,6 +887,7 @@ function Chat() {
                             {part.text}
                           </Streamdown>
                         </div>
+                        <CopyButton text={part.text} />
                       </div>
                     );
                   }

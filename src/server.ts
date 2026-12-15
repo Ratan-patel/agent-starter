@@ -10,16 +10,35 @@ import {
   tool
 } from "ai";
 import { z } from "zod";
+import {
+  evaluateCalculation,
+  formatTimeInZone,
+  inspectJsonString,
+  isSafePublicUrl
+} from "./helpers";
+
+interface AgentNote {
+  id: number;
+  key: string;
+  value: string;
+  updated_at: string;
+}
 
 export class ChatAgent extends AIChatAgent<Env> {
   maxPersistedMessages = 100;
   chatRecovery = true;
-  // Wait for MCP connections to be re-established after hibernation before
-  // processing a message, so MCP tools aren't intermittently missing.
   waitForMcpConnections = true;
 
   onStart() {
-    // Configure OAuth popup behavior for MCP servers that require authentication
+    this.sql`
+      CREATE TABLE IF NOT EXISTS agent_notes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        key TEXT UNIQUE NOT NULL,
+        value TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )
+    `;
+
     this.mcp.configureOAuthCallback({
       customHandler: (result) => {
         if (result.authSuccess) {
@@ -46,6 +65,12 @@ export class ChatAgent extends AIChatAgent<Env> {
     await this.removeMcpServer(serverId);
   }
 
+  @callable()
+  async getNotes(): Promise<AgentNote[]> {
+    return this
+      .sql<AgentNote>`SELECT id, key, value, updated_at FROM agent_notes ORDER BY updated_at DESC`;
+  }
+
   async onChatMessage(_onFinish: unknown, options?: OnChatMessageOptions) {
     const mcpTools = this.mcp.getAITools();
     const workersai = createWorkersAI({ binding: this.env.AI });
@@ -54,49 +79,160 @@ export class ChatAgent extends AIChatAgent<Env> {
       model: workersai("@cf/moonshotai/kimi-k2.7-code", {
         sessionAffinity: this.sessionAffinity
       }),
-      system: `You are a helpful assistant that can understand images. You can check the weather, get the user's timezone, run calculations, and schedule tasks. When users share images, describe what you see and answer questions about them.
+      system: `You are a helpful AI assistant running on Cloudflare Agents with durable SQLite memory, live weather, timezone, public URL reading, JSON inspection, calculations, and scheduled tasks. When users share images, describe what you see and answer questions clearly.
 
 ${getSchedulePrompt({ date: new Date() })}
 
-If the user asks to schedule a task, use the schedule tool to schedule the task.`,
-      // Prune old tool calls and reasoning to save tokens on long conversations
+Use rememberNote / recallNotes when users ask you to remember facts or preferences across conversations.`,
       messages: pruneMessages({
         messages: await convertToModelMessages(this.messages),
         toolCalls: "before-last-2-messages",
         reasoning: "before-last-message"
       }),
       tools: {
-        // MCP tools from connected servers
         ...mcpTools,
 
-        // Server-side tool: runs automatically on the server
         getWeather: tool({
-          description: "Get the current weather for a city",
+          description:
+            "Get live current weather conditions for a city using Open-Meteo",
           inputSchema: z.object({
             city: z.string().describe("City name")
           }),
           execute: async ({ city }) => {
-            // Replace with a real weather API in production
-            const conditions = ["sunny", "cloudy", "rainy", "snowy"];
-            const temp = Math.floor(Math.random() * 30) + 5;
+            const geoRes = await fetch(
+              `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1&language=en&format=json`
+            );
+            if (!geoRes.ok) {
+              return { error: `Geocoding service error (${geoRes.status})` };
+            }
+            const geo = (await geoRes.json()) as {
+              results?: Array<{
+                name: string;
+                country?: string;
+                latitude: number;
+                longitude: number;
+              }>;
+            };
+            const place = geo.results?.[0];
+            if (!place) {
+              return { error: `City not found: ${city}` };
+            }
+            const weatherRes = await fetch(
+              `https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code&timezone=auto`
+            );
+            if (!weatherRes.ok) {
+              return { error: `Weather forecast error (${weatherRes.status})` };
+            }
+            const weather = (await weatherRes.json()) as {
+              timezone?: string;
+              current?: Record<string, unknown>;
+            };
             return {
-              city,
-              temperature: temp,
-              condition:
-                conditions[Math.floor(Math.random() * conditions.length)],
-              unit: "celsius"
+              city: place.name,
+              country: place.country,
+              timezone: weather.timezone,
+              current: weather.current
             };
           }
         }),
 
-        // Client-side tool: no execute function — the browser handles it
         getUserTimezone: tool({
           description:
             "Get the user's timezone from their browser. Use this when you need to know the user's local time.",
           inputSchema: z.object({})
         }),
 
-        // Approval tool: requires user confirmation before executing
+        getCurrentTime: tool({
+          description:
+            "Get the current date and time in an IANA timezone (defaults to UTC).",
+          inputSchema: z.object({
+            timeZone: z
+              .string()
+              .optional()
+              .describe("Optional IANA timezone, e.g. Asia/Kolkata")
+          }),
+          execute: async ({ timeZone }) => formatTimeInZone(timeZone)
+        }),
+
+        rememberNote: tool({
+          description:
+            "Save or update a durable note or preference in SQLite memory.",
+          inputSchema: z.object({
+            key: z.string().min(1).max(80).describe("Short label for the note"),
+            value: z.string().min(1).max(2000).describe("Note content")
+          }),
+          execute: async ({ key, value }) => {
+            const now = new Date().toISOString();
+            this.sql`
+              INSERT INTO agent_notes (key, value, updated_at)
+              VALUES (${key.trim()}, ${value.trim()}, ${now})
+              ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+            `;
+            return { saved: true, key: key.trim(), updated_at: now };
+          }
+        }),
+
+        recallNotes: tool({
+          description:
+            "List all durable notes saved in agent memory, optionally filtered by keyword.",
+          inputSchema: z.object({
+            query: z.string().optional()
+          }),
+          execute: async ({ query }) => {
+            const rows = this
+              .sql<AgentNote>`SELECT id, key, value, updated_at FROM agent_notes ORDER BY updated_at DESC`;
+            if (!query?.trim()) return rows;
+            const q = query.trim().toLowerCase();
+            return rows.filter(
+              (r) =>
+                r.key.toLowerCase().includes(q) ||
+                r.value.toLowerCase().includes(q)
+            );
+          }
+        }),
+
+        deleteNote: tool({
+          description: "Delete a saved note by key.",
+          inputSchema: z.object({
+            key: z.string().min(1)
+          }),
+          execute: async ({ key }) => {
+            this.sql`DELETE FROM agent_notes WHERE key = ${key.trim()}`;
+            return { deleted: key.trim() };
+          }
+        }),
+
+        inspectJson: tool({
+          description:
+            "Validate JSON text and inspect its top-level type and keys.",
+          inputSchema: z.object({
+            text: z.string()
+          }),
+          execute: async ({ text }) => inspectJsonString(text)
+        }),
+
+        fetchPublicUrl: tool({
+          description:
+            "Fetch text preview from a public HTTP/HTTPS URL (private/metadata IPs blocked).",
+          inputSchema: z.object({
+            url: z.string()
+          }),
+          execute: async ({ url }) => {
+            const check = isSafePublicUrl(url);
+            if (!check.ok) return { error: check.error };
+            const res = await fetch(check.url, {
+              headers: { "User-Agent": "CloudflareAgentStarter/1.1" }
+            });
+            const body = await res.text();
+            return {
+              url: check.url.toString(),
+              status: res.status,
+              contentType: res.headers.get("content-type"),
+              preview: body.length > 8000 ? `${body.slice(0, 8000)}...` : body
+            };
+          }
+        }),
+
         calculate: tool({
           description:
             "Perform a math calculation with two numbers. Requires user approval for large numbers.",
@@ -109,22 +245,8 @@ If the user asks to schedule a task, use the schedule tool to schedule the task.
           }),
           needsApproval: async ({ a, b }) =>
             Math.abs(a) > 1000 || Math.abs(b) > 1000,
-          execute: async ({ a, b, operator }) => {
-            const ops: Record<string, (x: number, y: number) => number> = {
-              "+": (x, y) => x + y,
-              "-": (x, y) => x - y,
-              "*": (x, y) => x * y,
-              "/": (x, y) => x / y,
-              "%": (x, y) => x % y
-            };
-            if (operator === "/" && b === 0) {
-              return { error: "Division by zero" };
-            }
-            return {
-              expression: `${a} ${operator} ${b}`,
-              result: ops[operator](a, b)
-            };
-          }
+          execute: async ({ a, b, operator }) =>
+            evaluateCalculation(a, b, operator)
         }),
 
         scheduleTask: tool({
@@ -187,13 +309,7 @@ If the user asks to schedule a task, use the schedule tool to schedule the task.
   }
 
   async executeTask(description: string, _task: Schedule<string>) {
-    // Do the actual work here (send email, call API, etc.)
     console.log(`Executing scheduled task: ${description}`);
-
-    // Notify connected clients via a broadcast event.
-    // We use broadcast() instead of saveMessages() to avoid injecting
-    // into chat history — that would cause the AI to see the notification
-    // as new context and potentially loop.
     this.broadcast(
       JSON.stringify({
         type: "scheduled-task",
