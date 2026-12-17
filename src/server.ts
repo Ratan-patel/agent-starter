@@ -11,12 +11,17 @@ import {
 } from "ai";
 import { z } from "zod";
 import {
+  buildHttpCurlCommand,
+  buildMarkdownTable,
   evaluateCalculation,
   formatTimeInZone,
+  generateUuidOrSlug,
   inspectJsonString,
   isSafePublicUrl,
   jsonToTypeScript,
   parseCronSummary,
+  parseJwtUnverified,
+  scorePasswordEntropy,
   testRegex
 } from "./helpers";
 
@@ -313,6 +318,54 @@ Use rememberNote / recallNotes when users ask you to remember facts or preferenc
           execute: async ({ expression }) => parseCronSummary(expression)
         }),
 
+        scorePasswordEntropy: tool({
+          description:
+            "Compute Shannon/pool entropy bits and strength rating for a secret without storing it.",
+          inputSchema: z.object({
+            secret: z.string()
+          }),
+          execute: async ({ secret }) => scorePasswordEntropy(secret)
+        }),
+
+        generateUuidOrSlug: tool({
+          description: "Generate a random RFC 4122 UUID v4 or clean URL slug.",
+          inputSchema: z.object({
+            mode: z.enum(["uuid", "slug"]),
+            input: z.string().optional()
+          }),
+          execute: async ({ mode, input }) => generateUuidOrSlug(mode, input)
+        }),
+
+        buildMarkdownTable: tool({
+          description:
+            "Format headers and rows into an escaped GitHub-Flavored Markdown table.",
+          inputSchema: z.object({
+            headers: z.array(z.string()),
+            rows: z.array(z.array(z.string()))
+          }),
+          execute: async ({ headers, rows }) =>
+            buildMarkdownTable(headers, rows)
+        }),
+
+        parseJwtUnverified: tool({
+          description:
+            "Decode a JWT header and claims without signature verification.",
+          inputSchema: z.object({
+            token: z.string()
+          }),
+          execute: async ({ token }) => parseJwtUnverified(token)
+        }),
+
+        buildHttpCurl: tool({
+          description:
+            "Build a sanitized public HTTP/HTTPS curl inspection command (blocks private IPs).",
+          inputSchema: z.object({
+            url: z.string(),
+            method: z.enum(["GET", "HEAD", "POST"]).optional()
+          }),
+          execute: async ({ url, method }) => buildHttpCurlCommand(url, method)
+        }),
+
         inspectJson: tool({
           description:
             "Validate JSON text and inspect its top-level type and keys.",
@@ -438,8 +491,23 @@ export default {
       return Response.json({
         ok: true,
         service: "agent-starter",
-        tools: 19,
+        version: "2.1.0",
+        tools: 24,
         timestamp: new Date().toISOString()
+      });
+    }
+    if (url.pathname === "/api/tools") {
+      return Response.json({
+        ok: true,
+        service: "agent-starter",
+        version: "2.1.0",
+        toolsTotal: 24,
+        features: [
+          "SQLite Persistent Notes",
+          "Scheduled & Recurring Tasks",
+          "Human-in-the-Loop Approvals",
+          "Security, JWT, Regex & URL Helpers"
+        ]
       });
     }
     return (

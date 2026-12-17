@@ -166,3 +166,122 @@ export function parseCronSummary(
     summary: `Runs at minute=${minute}, hour=${hour}, dom=${dayOfMonth}, month=${month}, dow=${dayOfWeek}`
   };
 }
+
+export function scorePasswordEntropy(secret: string) {
+  if (!secret) {
+    return {
+      length: 0,
+      entropyBits: 0,
+      strength: "empty"
+    };
+  }
+  let pool = 0;
+  const classes = {
+    lower: /[a-z]/.test(secret),
+    upper: /[A-Z]/.test(secret),
+    digit: /[0-9]/.test(secret),
+    symbol: /[^A-Za-z0-9]/.test(secret)
+  };
+  if (classes.lower) pool += 26;
+  if (classes.upper) pool += 26;
+  if (classes.digit) pool += 10;
+  if (classes.symbol) pool += 32;
+  const entropyBits =
+    Math.round(secret.length * Math.log2(Math.max(pool, 1)) * 10) / 10;
+  const strength =
+    entropyBits >= 80
+      ? "very-strong"
+      : entropyBits >= 60
+        ? "strong"
+        : entropyBits >= 40
+          ? "fair"
+          : "weak";
+  return {
+    length: secret.length,
+    poolSize: pool,
+    entropyBits,
+    strength,
+    classes
+  };
+}
+
+export function generateUuidOrSlug(mode: "uuid" | "slug", input?: string) {
+  if (mode === "uuid") {
+    return { mode, value: crypto.randomUUID() };
+  }
+  const raw = (input ?? "").trim().toLowerCase();
+  const slug = raw.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  return { mode, value: slug || "item" };
+}
+
+export function buildMarkdownTable(headers: string[], rows: string[][]) {
+  if (headers.length === 0) {
+    return { error: "At least one header column is required." };
+  }
+  const escapeCell = (v: string) =>
+    String(v ?? "")
+      .replace(/\|/g, "\\|")
+      .replace(/\r?\n/g, " ");
+  const headerLine = `| ${headers.map(escapeCell).join(" | ")} |`;
+  const sepLine = `| ${headers.map(() => "---").join(" | ")} |`;
+  const rowLines = rows.map(
+    (r) =>
+      `| ${headers.map((_, idx) => escapeCell(r[idx] ?? "")).join(" | ")} |`
+  );
+  return {
+    columns: headers.length,
+    rowCount: rows.length,
+    markdown: [headerLine, sepLine, ...rowLines].join("\n")
+  };
+}
+
+export function parseJwtUnverified(token: string) {
+  const parts = token.trim().split(".");
+  if (parts.length !== 3 || !parts[0] || !parts[1]) {
+    return {
+      validStructure: false,
+      error: "JWT must contain 3 dot-separated segments."
+    };
+  }
+  const decodePart = (segment: string) => {
+    const padded =
+      segment.replace(/-/g, "+").replace(/_/g, "/") +
+      "===".slice((segment.length + 3) % 4);
+    return JSON.parse(atob(padded)) as Record<string, unknown>;
+  };
+  try {
+    const header = decodePart(parts[0]);
+    const payload = decodePart(parts[1]);
+    const exp = typeof payload.exp === "number" ? payload.exp : undefined;
+    return {
+      validStructure: true,
+      header,
+      payload,
+      expired: exp !== undefined ? exp * 1000 < Date.now() : undefined
+    };
+  } catch (err) {
+    return {
+      validStructure: false,
+      error:
+        err instanceof Error ? err.message : "Malformed base64url JSON in JWT."
+    };
+  }
+}
+
+export function buildHttpCurlCommand(
+  url: string,
+  method: "GET" | "HEAD" | "POST" = "GET"
+) {
+  const safety = isSafePublicUrl(url);
+  if (!safety.ok) {
+    return { ok: false as const, error: safety.error };
+  }
+  const safeUrl = `'${safety.url.toString().replace(/'/g, "'\\''")}'`;
+  const flags = method === "HEAD" ? "-sSI" : `-sS -X ${method}`;
+  return {
+    ok: true as const,
+    url: safety.url.toString(),
+    method,
+    command: `curl ${flags} ${safeUrl}`
+  };
+}

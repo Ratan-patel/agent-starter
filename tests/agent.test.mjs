@@ -1,12 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildHttpCurlCommand,
+  buildMarkdownTable,
   evaluateCalculation,
   formatTimeInZone,
+  generateUuidOrSlug,
   inspectJsonString,
   isSafePublicUrl,
   jsonToTypeScript,
   parseCronSummary,
+  parseJwtUnverified,
+  scorePasswordEntropy,
   testRegex
 } from "../src/helpers.ts";
 
@@ -66,4 +71,38 @@ test("jsonToTypeScript, testRegex, and parseCronSummary work cleanly", () => {
   const cronRes = parseCronSummary("0 */6 * * *");
   assert.ok("summary" in cronRes);
   assert.equal(cronRes.hour, "*/6");
+});
+
+test("entropy, UUID/slug, Markdown table, JWT parser, and safe curl builder work", () => {
+  const strong = scorePasswordEntropy("RatanSec!2026#Vault99");
+  assert.equal(strong.strength, "very-strong");
+  assert.ok(strong.entropyBits >= 80);
+
+  const uuid = generateUuidOrSlug("uuid");
+  assert.match(uuid.value, /^[0-9a-f-]{36}$/);
+  assert.equal(
+    generateUuidOrSlug("slug", "Operation Vajra v2.6!").value,
+    "operation-vajra-v2-6"
+  );
+
+  const table = buildMarkdownTable(["App", "Version"], [["Vajra", "2.6.0"]]);
+  assert.ok("markdown" in table);
+  assert.ok(table.markdown.includes("| Vajra | 2.6.0 |"));
+
+  const hdr = Buffer.from(
+    JSON.stringify({ alg: "HS256", typ: "JWT" })
+  ).toString("base64url");
+  const pl = Buffer.from(
+    JSON.stringify({ sub: "ratan", exp: 4102444800 })
+  ).toString("base64url");
+  const jwt = parseJwtUnverified(`${hdr}.${pl}.sig`);
+  assert.equal(jwt.validStructure, true);
+  assert.equal(jwt.expired, false);
+
+  assert.equal(buildHttpCurlCommand("http://127.0.0.1/").ok, false);
+  const okCurl = buildHttpCurlCommand(
+    "https://ratan-patel.github.io/downloads.html",
+    "HEAD"
+  );
+  assert.equal(okCurl.ok, true);
 });
