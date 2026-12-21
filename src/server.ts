@@ -11,10 +11,14 @@ import {
 } from "ai";
 import { z } from "zod";
 import {
+  analyzeHeadersGrade,
   buildHttpCurlCommand,
   buildMarkdownTable,
+  calculateSubnetCidr,
+  detectSensitivePatterns,
   evaluateCalculation,
   formatTimeInZone,
+  generateSriHash,
   generateUuidOrSlug,
   inspectJsonString,
   isSafePublicUrl,
@@ -366,6 +370,43 @@ Use rememberNote / recallNotes when users ask you to remember facts or preferenc
           execute: async ({ url, method }) => buildHttpCurlCommand(url, method)
         }),
 
+        detectSensitivePatterns: tool({
+          description:
+            "Scan text locally for leaked cloud keys, GitHub tokens, API keys, and private key blocks.",
+          inputSchema: z.object({
+            text: z.string()
+          }),
+          execute: async ({ text }) => detectSensitivePatterns(text)
+        }),
+
+        calculateSubnetCidr: tool({
+          description:
+            "Calculate IPv4 CIDR network, broadcast, netmask, and usable host counts.",
+          inputSchema: z.object({
+            cidr: z.string()
+          }),
+          execute: async ({ cidr }) => calculateSubnetCidr(cidr)
+        }),
+
+        generateSriHash: tool({
+          description:
+            "Generate a Subresource Integrity (SRI) hash for script/style contents using WebCrypto.",
+          inputSchema: z.object({
+            content: z.string(),
+            alg: z.enum(["SHA-256", "SHA-384", "SHA-512"]).optional()
+          }),
+          execute: async ({ content, alg }) => generateSriHash(content, alg)
+        }),
+
+        analyzeHeadersGrade: tool({
+          description:
+            "Grade raw HTTP response headers against 6 baseline web security headers.",
+          inputSchema: z.object({
+            rawHeaders: z.string()
+          }),
+          execute: async ({ rawHeaders }) => analyzeHeadersGrade(rawHeaders)
+        }),
+
         inspectJson: tool({
           description:
             "Validate JSON text and inspect its top-level type and keys.",
@@ -491,8 +532,8 @@ export default {
       return Response.json({
         ok: true,
         service: "agent-starter",
-        version: "2.1.0",
-        tools: 24,
+        version: "2.2.0",
+        tools: 28,
         timestamp: new Date().toISOString()
       });
     }
@@ -500,13 +541,13 @@ export default {
       return Response.json({
         ok: true,
         service: "agent-starter",
-        version: "2.1.0",
-        toolsTotal: 24,
+        version: "2.2.0",
+        toolsTotal: 28,
         features: [
           "SQLite Persistent Notes",
           "Scheduled & Recurring Tasks",
           "Human-in-the-Loop Approvals",
-          "Security, JWT, Regex & URL Helpers"
+          "Security, Secret Scan, CIDR, SRI & Header Grading"
         ]
       });
     }

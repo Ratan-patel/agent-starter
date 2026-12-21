@@ -1,10 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  analyzeHeadersGrade,
   buildHttpCurlCommand,
   buildMarkdownTable,
+  calculateSubnetCidr,
+  detectSensitivePatterns,
   evaluateCalculation,
   formatTimeInZone,
+  generateSriHash,
   generateUuidOrSlug,
   inspectJsonString,
   isSafePublicUrl,
@@ -105,4 +109,27 @@ test("entropy, UUID/slug, Markdown table, JWT parser, and safe curl builder work
     "HEAD"
   );
   assert.equal(okCurl.ok, true);
+});
+
+test("v2.2.0 secret scan, CIDR, SRI hash, and header grade helpers work", async () => {
+  const sampleKey = "AKIA" + "1234567890ABCDEF";
+  const leak = detectSensitivePatterns(`key=${sampleKey}`);
+  assert.equal(leak.clean, false);
+  assert.equal(leak.findingCount, 1);
+  assert.equal(detectSensitivePatterns("clean text only").clean, true);
+
+  const sub = calculateSubnetCidr("10.0.5.42/24");
+  assert.ok("network" in sub);
+  assert.equal(sub.network, "10.0.5.0");
+  assert.equal(sub.broadcast, "10.0.5.255");
+  assert.equal(sub.usableHosts, 254);
+
+  const sri = await generateSriHash("console.log('ok');", "SHA-384");
+  assert.match(sri.integrity, /^sha384-[A-Za-z0-9+/=]+$/);
+
+  const grade = analyzeHeadersGrade(
+    "Strict-Transport-Security: max-age=31536000\nContent-Security-Policy: default-src 'self'\nX-Content-Type-Options: nosniff\nX-Frame-Options: DENY\nReferrer-Policy: no-referrer\nPermissions-Policy: camera=()"
+  );
+  assert.equal(grade.score, 100);
+  assert.equal(grade.grade, "A");
 });

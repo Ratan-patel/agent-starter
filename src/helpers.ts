@@ -285,3 +285,105 @@ export function buildHttpCurlCommand(
     command: `curl ${flags} ${safeUrl}`
   };
 }
+
+export function detectSensitivePatterns(text: string) {
+  const rules: Array<{ id: string; pattern: RegExp }> = [
+    { id: "aws-access-key", pattern: /\bAKIA[0-9A-Z]{16}\b/g },
+    { id: "github-token", pattern: /\bgh[pousr]_[A-Za-z0-9]{20,}\b/g },
+    { id: "sk-api-key", pattern: /\bsk-[A-Za-z0-9_-]{20,}\b/g },
+    { id: "groq-key", pattern: /\bgsk_[A-Za-z0-9]{20,}\b/g },
+    {
+      id: "private-key",
+      pattern: /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g
+    }
+  ];
+  const findings: Array<{ rule: string; count: number }> = [];
+  for (const r of rules) {
+    const matches = text.match(r.pattern);
+    if (matches && matches.length > 0) {
+      findings.push({ rule: r.id, count: matches.length });
+    }
+  }
+  return {
+    clean: findings.length === 0,
+    findingCount: findings.reduce((sum, f) => sum + f.count, 0),
+    findings
+  };
+}
+
+export function calculateSubnetCidr(cidr: string) {
+  const match = cidr
+    .trim()
+    .match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/);
+  if (!match)
+    return { error: "Provide valid IPv4 CIDR (e.g. 192.168.10.0/24)." };
+  const octets = match.slice(1, 5).map(Number);
+  const prefix = Number(match[5]);
+  if (octets.some((o) => o > 255) || prefix < 0 || prefix > 32) {
+    return { error: "IPv4 octets must be 0-255 and prefix 0-32." };
+  }
+  const ip =
+    ((octets[0] << 24) | (octets[1] << 16) | (octets[2] << 8) | octets[3]) >>>
+    0;
+  const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
+  const network = (ip & mask) >>> 0;
+  const broadcast = (network | (~mask >>> 0)) >>> 0;
+  const toIp = (n: number) =>
+    [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join(".");
+  const total = 2 ** (32 - prefix);
+  return {
+    cidr: `${toIp(network)}/${prefix}`,
+    network: toIp(network),
+    broadcast: toIp(broadcast),
+    netmask: toIp(mask),
+    totalAddresses: total,
+    usableHosts: prefix >= 31 ? total : Math.max(0, total - 2)
+  };
+}
+
+export async function generateSriHash(
+  content: string,
+  alg: "SHA-256" | "SHA-384" | "SHA-512" = "SHA-384"
+) {
+  const bytes = new TextEncoder().encode(content);
+  const digest = await crypto.subtle.digest(alg, bytes);
+  let binary = "";
+  for (const b of new Uint8Array(digest)) binary += String.fromCharCode(b);
+  const b64 = btoa(binary);
+  const prefix = alg.toLowerCase().replace("-", "");
+  return { algorithm: alg, integrity: `${prefix}-${b64}` };
+}
+
+export function analyzeHeadersGrade(rawHeaders: string) {
+  const lower = rawHeaders.toLowerCase();
+  const checks = [
+    { name: "strict-transport-security", weight: 25 },
+    { name: "content-security-policy", weight: 25 },
+    { name: "x-content-type-options", weight: 15 },
+    { name: "x-frame-options", weight: 15 },
+    { name: "referrer-policy", weight: 10 },
+    { name: "permissions-policy", weight: 10 }
+  ];
+  const present: string[] = [];
+  const missing: string[] = [];
+  let score = 0;
+  for (const ch of checks) {
+    if (new RegExp(`^${ch.name}:`, "m").test(lower)) {
+      present.push(ch.name);
+      score += ch.weight;
+    } else {
+      missing.push(ch.name);
+    }
+  }
+  const grade =
+    score >= 90
+      ? "A"
+      : score >= 75
+        ? "B"
+        : score >= 55
+          ? "C"
+          : score >= 35
+            ? "D"
+            : "F";
+  return { score, grade, present, missing };
+}
