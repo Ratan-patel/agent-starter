@@ -6,14 +6,17 @@ import {
   buildMarkdownTable,
   calculateSubnetCidr,
   detectSensitivePatterns,
+  diffTextLines,
   evaluateCalculation,
   formatTimeInZone,
+  generateEnvTemplate,
   generateSriHash,
   generateUuidOrSlug,
   inspectJsonString,
   isSafePublicUrl,
   jsonToTypeScript,
   parseCronSummary,
+  parseCsvPreview,
   parseJwtUnverified,
   scorePasswordEntropy,
   testRegex
@@ -132,4 +135,23 @@ test("v2.2.0 secret scan, CIDR, SRI hash, and header grade helpers work", async 
   );
   assert.equal(grade.score, 100);
   assert.equal(grade.grade, "A");
+});
+
+test("v2.3.0 CSV preview, line diff, and .env template masker work", () => {
+  const csv = parseCsvPreview(
+    'name,role\nRatan,"Ethical Hacker"\nAlex,Student'
+  );
+  assert.deepEqual(csv.headers, ["name", "role"]);
+  assert.equal(csv.rowCount, 2);
+  assert.equal(csv.sample[0].role, "Ethical Hacker");
+
+  const diff = diffTextLines("alpha\nbeta", "beta\ngamma");
+  assert.equal(diff.identical, false);
+  assert.deepEqual(diff.removed, ["alpha"]);
+  assert.deepEqual(diff.added, ["gamma"]);
+
+  const env = generateEnvTemplate("# App config\nAPI_KEY=secret123\nPORT=8080");
+  assert.equal(env.keyCount, 2);
+  assert.ok(env.template.includes("API_KEY=your_api_key_here"));
+  assert.ok(!env.template.includes("secret123"));
 });

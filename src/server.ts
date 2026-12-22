@@ -16,14 +16,17 @@ import {
   buildMarkdownTable,
   calculateSubnetCidr,
   detectSensitivePatterns,
+  diffTextLines,
   evaluateCalculation,
   formatTimeInZone,
+  generateEnvTemplate,
   generateSriHash,
   generateUuidOrSlug,
   inspectJsonString,
   isSafePublicUrl,
   jsonToTypeScript,
   parseCronSummary,
+  parseCsvPreview,
   parseJwtUnverified,
   scorePasswordEntropy,
   testRegex
@@ -407,6 +410,37 @@ Use rememberNote / recallNotes when users ask you to remember facts or preferenc
           execute: async ({ rawHeaders }) => analyzeHeadersGrade(rawHeaders)
         }),
 
+        parseCsvPreview: tool({
+          description:
+            "Parse CSV text into headers, row count, and JSON row preview.",
+          inputSchema: z.object({
+            csvText: z.string(),
+            maxRows: z.number().int().min(1).max(20).optional()
+          }),
+          execute: async ({ csvText, maxRows }) =>
+            parseCsvPreview(csvText, maxRows)
+        }),
+
+        diffTextLines: tool({
+          description:
+            "Compare two text snippets and list added/removed lines.",
+          inputSchema: z.object({
+            beforeText: z.string(),
+            afterText: z.string()
+          }),
+          execute: async ({ beforeText, afterText }) =>
+            diffTextLines(beforeText, afterText)
+        }),
+
+        generateEnvTemplate: tool({
+          description:
+            "Mask values in a .env file snippet to create a safe .env.example template.",
+          inputSchema: z.object({
+            envText: z.string()
+          }),
+          execute: async ({ envText }) => generateEnvTemplate(envText)
+        }),
+
         inspectJson: tool({
           description:
             "Validate JSON text and inspect its top-level type and keys.",
@@ -532,8 +566,8 @@ export default {
       return Response.json({
         ok: true,
         service: "agent-starter",
-        version: "2.2.0",
-        tools: 28,
+        version: "2.3.0",
+        tools: 31,
         timestamp: new Date().toISOString()
       });
     }
@@ -541,8 +575,8 @@ export default {
       return Response.json({
         ok: true,
         service: "agent-starter",
-        version: "2.2.0",
-        toolsTotal: 28,
+        version: "2.3.0",
+        toolsTotal: 31,
         features: [
           "SQLite Persistent Notes",
           "Scheduled & Recurring Tasks",

@@ -387,3 +387,86 @@ export function analyzeHeadersGrade(rawHeaders: string) {
             : "F";
   return { score, grade, present, missing };
 }
+
+export function parseCsvPreview(csvText: string, maxRows = 10) {
+  const rows = csvText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (rows.length === 0) {
+    return {
+      headers: [] as string[],
+      rowCount: 0,
+      sample: [] as Record<string, string>[]
+    };
+  }
+  const splitRow = (line: string) => {
+    const out: string[] = [];
+    let cur = "";
+    let inQ = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') {
+        inQ = !inQ;
+      } else if (ch === "," && !inQ) {
+        out.push(cur.trim());
+        cur = "";
+      } else {
+        cur += ch;
+      }
+    }
+    out.push(cur.trim());
+    return out;
+  };
+  const headers = splitRow(rows[0]);
+  const dataRows = rows.slice(1);
+  const sample = dataRows
+    .slice(0, Math.min(20, Math.max(1, maxRows)))
+    .map((r) => {
+      const cols = splitRow(r);
+      const obj: Record<string, string> = {};
+      headers.forEach((h, i) => {
+        obj[h || `col_${i + 1}`] = cols[i] ?? "";
+      });
+      return obj;
+    });
+  return { headers, rowCount: dataRows.length, sample };
+}
+
+export function diffTextLines(beforeText: string, afterText: string) {
+  const before = beforeText.split(/\r?\n/);
+  const after = afterText.split(/\r?\n/);
+  const beforeSet = new Set(before);
+  const afterSet = new Set(after);
+  const removed = before.filter((l) => !afterSet.has(l));
+  const added = after.filter((l) => !beforeSet.has(l));
+  return {
+    identical:
+      removed.length === 0 && added.length === 0 && beforeText === afterText,
+    removedCount: removed.length,
+    addedCount: added.length,
+    removed,
+    added
+  };
+}
+
+export function generateEnvTemplate(envText: string) {
+  const out: string[] = [];
+  let keys = 0;
+  for (const raw of envText.split(/\r?\n/)) {
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.startsWith("#")) {
+      out.push(raw);
+      continue;
+    }
+    const idx = raw.indexOf("=");
+    if (idx === -1) {
+      out.push(raw);
+      continue;
+    }
+    const k = raw.slice(0, idx).trim();
+    out.push(`${k}=your_${k.toLowerCase()}_here`);
+    keys += 1;
+  }
+  return { keyCount: keys, template: out.join("\n") };
+}
