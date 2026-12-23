@@ -235,6 +235,9 @@ Your agent is live on Cloudflare's global network. Messages persist in SQLite, s
 
 ## Learn more
 
+- [RatanSec Ethical Hacking Academy — Live AI Security Labs](https://ratan-patel.github.io/academy.html)
+- [Master’s RS-MS 600 (AI & LLM Red Teaming Curriculum)](https://ratan-patel.github.io/masters-curriculum.html)
+- [Advanced Theory Library (OWASP LLM, RFC 9700, NIST AI RMF)](https://ratan-patel.github.io/theory.html)
 - [Agents SDK documentation](https://developers.cloudflare.com/agents/)
 - [Build a chat agent tutorial](https://developers.cloudflare.com/agents/getting-started/build-a-chat-agent/)
 - [Chat agents API reference](https://developers.cloudflare.com/agents/api-reference/chat-agents/)
