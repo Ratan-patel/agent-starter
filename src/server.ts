@@ -115,7 +115,7 @@ export class ChatAgent extends AIChatAgent<Env> {
     const workersai = createWorkersAI({ binding: this.env.AI });
 
     const result = streamText({
-      model: workersai("@cf/moonshotai/kimi-k2.7-code", {
+      model: workersai("@cf/meta/llama-4-scout-17b-16e-instruct", {
         sessionAffinity: this.sessionAffinity
       }),
       system: `You are a helpful AI assistant running on Cloudflare Agents with durable SQLite memory, live weather, timezone, public URL reading, JSON inspection, calculations, and scheduled tasks. When users share images, describe what you see and answer questions clearly.
