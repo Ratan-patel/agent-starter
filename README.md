@@ -235,6 +235,7 @@ Your agent is live on Cloudflare's global network. Messages persist in SQLite, s
 
 ## Learn more
 
+- [Swastik Equator — Enterprise Cybersecurity & AI Defense](https://ratan-patel.vercel.app/swastik-equator/) ([GitHub](https://github.com/Ratan-patel/swastik-equator))
 - [RatanSec Ethical Hacking Academy — Live AI Security Labs](https://ratan-patel.github.io/academy.html)
 - [Master’s RS-MS 600 (AI & LLM Red Teaming Curriculum)](https://ratan-patel.github.io/masters-curriculum.html)
 - [Advanced Theory Library (OWASP LLM, RFC 9700, NIST AI RMF)](https://ratan-patel.github.io/theory.html)
