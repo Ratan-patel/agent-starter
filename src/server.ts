@@ -568,7 +568,7 @@ export default {
       return Response.json({
         ok: true,
         service: "agent-starter",
-        version: "2.4.0",
+        version: "2.5.0",
         tools: 31,
         defaultWorkersModel: "@cf/meta/llama-4-scout-17b-16e-instruct",
         timestamp: new Date().toISOString()
@@ -577,12 +577,19 @@ export default {
     if (url.pathname === "/api/providers") {
       return Response.json({
         ok: true,
+        version: "2.5.0",
         primary: "workers-ai:@cf/meta/llama-4-scout-17b-16e-instruct",
         freeWorkersAiModels: [
           "@cf/meta/llama-4-scout-17b-16e-instruct",
           "@cf/google/gemma-4-26b-a4b-it",
           "@cf/zai-org/glm-4.7-flash",
           "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+        ],
+        recommendedFreeOpenRouterModels: [
+          "openrouter/free",
+          "nvidia/nemotron-3-ultra-550b-a55b:free",
+          "z-ai/glm-5.3:free",
+          "google/gemma-4-31b-it:free"
         ],
         owaspAgenticControls: ["ASI01", "ASI02", "ASI03"]
       });
@@ -591,7 +598,7 @@ export default {
       return Response.json({
         ok: true,
         service: "agent-starter",
-        version: "2.3.0",
+        version: "2.5.0",
         toolsTotal: 31,
         features: [
           "SQLite Persistent Notes",
