@@ -568,16 +568,17 @@ export default {
       return Response.json({
         ok: true,
         service: "agent-starter",
-        version: "2.5.0",
-        tools: 31,
+        version: "2.6.0",
+        tools: 33,
         defaultWorkersModel: "@cf/meta/llama-4-scout-17b-16e-instruct",
+        standards: ["OWASP Agentic 2026 ASI01-ASI10", "MCP 2026-07-28", "NIST FIPS 203/204 PQC"],
         timestamp: new Date().toISOString()
       });
     }
     if (url.pathname === "/api/providers") {
       return Response.json({
         ok: true,
-        version: "2.5.0",
+        version: "2.6.0",
         primary: "workers-ai:@cf/meta/llama-4-scout-17b-16e-instruct",
         freeWorkersAiModels: [
           "@cf/meta/llama-4-scout-17b-16e-instruct",
@@ -587,24 +588,30 @@ export default {
         ],
         recommendedFreeOpenRouterModels: [
           "openrouter/free",
+          "scaledown/toolcall:free",
+          "prime-intellect/intellect-4:free",
           "nvidia/nemotron-3-ultra-550b-a55b:free",
+          "nvidia/nemotron-3.5-super-vl:free",
           "z-ai/glm-5.3:free",
-          "google/gemma-4-31b-it:free"
+          "google/gemma-4-31b-it:free",
+          "recursive/flint-v1.1:free"
         ],
-        owaspAgenticControls: ["ASI01", "ASI02", "ASI03"]
+        mcpSpec: "2026-07-28",
+        owaspAgenticControls: ["ASI01", "ASI02", "ASI03", "ASI04", "ASI05", "ASI06", "ASI07", "ASI08", "ASI09", "ASI10"]
       });
     }
     if (url.pathname === "/api/tools") {
       return Response.json({
         ok: true,
         service: "agent-starter",
-        version: "2.5.0",
-        toolsTotal: 31,
+        version: "2.6.0",
+        toolsTotal: 33,
         features: [
           "SQLite Persistent Notes",
           "Scheduled & Recurring Tasks",
           "Human-in-the-Loop Approvals",
-          "Security, Secret Scan, CIDR, SRI & Header Grading"
+          "Security, Secret Scan, CIDR, SRI & Header Grading",
+          "MCP 2026-07-28 Stateless Audit & NIST PQC Crypto Check"
         ]
       });
     }

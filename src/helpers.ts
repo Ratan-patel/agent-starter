@@ -470,3 +470,41 @@ export function generateEnvTemplate(envText: string) {
   }
   return { keyCount: keys, template: out.join("\n") };
 }
+
+export function auditMcp2026Stateless(configText: string) {
+  const txt = String(configText || "");
+  const warnings: string[] = [];
+  if (/Mcp-Session-Id/i.test(txt)) {
+    warnings.push("Legacy Mcp-Session-Id found (removed in MCP 2026-07-28 stateless spec).");
+  }
+  if (!/oauth\s*2\.1|pkce/i.test(txt)) {
+    warnings.push("Missing OAuth 2.1 + PKCE marker.");
+  }
+  if (!/\biss\b|rfc\s*9207/i.test(txt)) {
+    warnings.push("Missing RFC 9207 'iss' validation (mix-up attack mitigation).");
+  }
+  if (!/Mcp-Method|Mcp-Name/i.test(txt)) {
+    warnings.push("Missing Mcp-Method / Mcp-Name stateless routing headers.");
+  }
+  return {
+    spec: "MCP 2026-07-28",
+    ok: warnings.length === 0,
+    warningCount: warnings.length,
+    warnings
+  };
+}
+
+export function auditPqcCryptoConfig(snippet: string) {
+  const txt = String(snippet || "");
+  const weak: string[] = [];
+  if (/\b(?:md5|sha-?1|rc4|3des)\b/i.test(txt)) weak.push("deprecated-hash-or-cipher");
+  if (/\brsa[-_ ]?(?:1024|2048)\b/i.test(txt)) weak.push("quantum-vulnerable-rsa");
+  if (/\btlsv?1(?:\.[01])?(?!\.\d)\b/i.test(txt)) weak.push("legacy-tls");
+  const pqcReady = /ml-?kem|x25519mlkem768|ml-?dsa|slh-?dsa/i.test(txt);
+  return {
+    standards: ["FIPS 203 ML-KEM", "FIPS 204 ML-DSA"],
+    pqcReady,
+    weak,
+    status: weak.length ? "upgrade-required" : pqcReady ? "pqc-ready" : "review"
+  };
+}

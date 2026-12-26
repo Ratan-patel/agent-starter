@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   analyzeHeadersGrade,
+  auditMcp2026Stateless,
+  auditPqcCryptoConfig,
   buildHttpCurlCommand,
   buildMarkdownTable,
   calculateSubnetCidr,
@@ -154,4 +156,21 @@ test("v2.3.0 CSV preview, line diff, and .env template masker work", () => {
   assert.equal(env.keyCount, 2);
   assert.ok(env.template.includes("API_KEY=your_api_key_here"));
   assert.ok(!env.template.includes("secret123"));
+});
+
+test("v2.6.0 MCP 2026-07-28 stateless check and PQC crypto auditor work", () => {
+  const mcpFail = auditMcp2026Stateless("Mcp-Session-Id: 123");
+  assert.equal(mcpFail.ok, false);
+  assert.ok(mcpFail.warningCount >= 3);
+
+  const mcpOk = auditMcp2026Stateless("OAuth 2.1 PKCE iss RFC 9207 Mcp-Method Mcp-Name");
+  assert.equal(mcpOk.ok, true);
+
+  const pqcBad = auditPqcCryptoConfig("TLSv1.0 rsa-2048 md5");
+  assert.equal(pqcBad.status, "upgrade-required");
+  assert.equal(pqcBad.weak.length, 3);
+
+  const pqcGood = auditPqcCryptoConfig("TLSv1.3 X25519MLKEM768 ML-DSA-65");
+  assert.equal(pqcGood.status, "pqc-ready");
+  assert.equal(pqcGood.pqcReady, true);
 });
