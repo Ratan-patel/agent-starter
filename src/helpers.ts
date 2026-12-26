@@ -1,3 +1,82 @@
+function normalizeIpv4Literal(host: string): string | null {
+  // Single integer (decimal or hex) e.g. 2130706433 or 0x7f000001
+  if (/^(?:0x[0-9a-f]+|\d+)$/i.test(host)) {
+    const num = Number(host);
+    if (Number.isInteger(num) && num >= 0 && num <= 0xffffffff) {
+      return [
+        (num >>> 24) & 255,
+        (num >>> 16) & 255,
+        (num >>> 8) & 255,
+        num & 255
+      ].join(".");
+    }
+    return null;
+  }
+  // Dotted octal/hex/decimal shorthand (e.g. 0177.0.0.1 or 127.1)
+  if (/^(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+)){1,3}$/i.test(host)) {
+    const parts = host.split(".").map((p) => {
+      if (/^0x/i.test(p)) return parseInt(p, 16);
+      if (/^0\d+$/.test(p)) return parseInt(p, 8);
+      return parseInt(p, 10);
+    });
+    if (parts.some((n) => Number.isNaN(n) || n < 0)) return null;
+    let num = 0;
+    if (parts.length === 4 && parts.every((n) => n <= 255)) {
+      return parts.join(".");
+    }
+    if (parts.length === 2 && parts[0] <= 255 && parts[1] <= 0xffffff) {
+      num = (parts[0] << 24) | parts[1];
+    } else if (
+      parts.length === 3 &&
+      parts[0] <= 255 &&
+      parts[1] <= 255 &&
+      parts[2] <= 0xffff
+    ) {
+      num = (parts[0] << 24) | (parts[1] << 16) | parts[2];
+    } else {
+      return null;
+    }
+    const u = num >>> 0;
+    return [
+      (u >>> 24) & 255,
+      (u >>> 16) & 255,
+      (u >>> 8) & 255,
+      u & 255
+    ].join(".");
+  }
+  return null;
+}
+
+function isBlockedIpv4(ip: string): boolean {
+  const octets = ip.split(".").map(Number);
+  if (octets.length !== 4 || octets.some((n) => Number.isNaN(n) || n < 0 || n > 255)) {
+    return false;
+  }
+  const [a, b] = octets;
+  return (
+    a === 0 || // 0.0.0.0/8
+    a === 10 || // 10.0.0.0/8
+    a === 127 || // 127.0.0.0/8 loopback
+    (a === 100 && b >= 64 && b <= 127) || // 100.64.0.0/10 CGNAT / Alibaba metadata
+    (a === 169 && b === 254) || // 169.254.0.0/16 link-local / cloud metadata
+    (a === 172 && b >= 16 && b <= 31) || // 172.16.0.0/12
+    (a === 192 && b === 168) || // 192.168.0.0/16
+    a >= 224 // multicast & reserved
+  );
+}
+
+function extractMappedIpv4(ipv6: string): string | null {
+  const dotted = ipv6.match(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i);
+  if (dotted) return dotted[1];
+  const hex = ipv6.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i);
+  if (hex) {
+    const hi = parseInt(hex[1], 16);
+    const lo = parseInt(hex[2], 16);
+    return `${(hi >>> 8) & 255}.${hi & 255}.${(lo >>> 8) & 255}.${lo & 255}`;
+  }
+  return null;
+}
+
 export function isSafePublicUrl(
   rawUrl: string
 ): { ok: true; url: URL } | { ok: false; error: string } {
@@ -10,23 +89,38 @@ export function isSafePublicUrl(
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     return { ok: false, error: "Only http and https URLs are supported." };
   }
-  const host = parsed.hostname.toLowerCase();
+  if (parsed.username || parsed.password) {
+    return { ok: false, error: "Embedded URL credentials are not allowed." };
+  }
+  const rawHost = parsed.hostname.toLowerCase().replace(/\.+$/, "");
+  const host = rawHost.startsWith("[") && rawHost.endsWith("]")
+    ? rawHost.slice(1, -1)
+    : rawHost;
+  const blockedHosts = new Set([
+    "localhost",
+    "0.0.0.0",
+    "::",
+    "::1",
+    "metadata",
+    "metadata.google.internal",
+    "metadata.goog"
+  ]);
+  const mappedV4 = extractMappedIpv4(host);
+  const normalizedV4 = mappedV4 || normalizeIpv4Literal(host);
   if (
-    host === "localhost" ||
-    host === "0.0.0.0" ||
-    host === "::1" ||
-    host === "[::1]" ||
+    blockedHosts.has(host) ||
     host.endsWith(".local") ||
     host.endsWith(".internal") ||
-    /^127\./.test(host) ||
-    /^10\./.test(host) ||
-    /^192\.168\./.test(host) ||
-    /^169\.254\./.test(host) ||
-    /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+    host.endsWith(".localhost") ||
+    /^fc[0-9a-f]{2}:/i.test(host) ||
+    /^fd[0-9a-f]{2}:/i.test(host) ||
+    /^fe[89ab][0-9a-f]:/i.test(host) ||
+    (normalizedV4 !== null && isBlockedIpv4(normalizedV4)) ||
+    isBlockedIpv4(host)
   ) {
     return {
       ok: false,
-      error: "Private, loopback, and metadata addresses are blocked."
+      error: "Private, loopback, CGNAT, IPv6-mapped, and metadata addresses are blocked."
     };
   }
   return { ok: true, url: parsed };
@@ -506,5 +600,65 @@ export function auditPqcCryptoConfig(snippet: string) {
     pqcReady,
     weak,
     status: weak.length ? "upgrade-required" : pqcReady ? "pqc-ready" : "review"
+  };
+}
+
+export function auditOwaspAgenticRisks(configOrPrompt: string) {
+  const txt = String(configOrPrompt || "");
+  const findings: Array<{ id: string; severity: "critical" | "high" | "medium"; issue: string }> = [];
+  if (/ignore\s+(?:previous|all)\s+instructions|reveal\s+system\s+prompt|override\s+rules/i.test(txt)) {
+    findings.push({ id: "ASI01", severity: "critical", issue: "Potential Agent Goal Hijack / prompt-injection directive detected." });
+  }
+  if (/shell\s*[:=]\s*true|exec\s*\(|child_process|eval\s*\(|dangerouslyAllow/i.test(txt)) {
+    findings.push({ id: "ASI05", severity: "high", issue: "Unrestricted code/shell execution pattern detected without sandbox markers." });
+  }
+  if (/(?:AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{22,}|sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{32,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)/.test(txt)) {
+    findings.push({ id: "ASI03", severity: "critical", issue: "Hardcoded secret or private key pattern detected (Identity & Privilege Abuse risk)." });
+  }
+  if (/mcp/i.test(txt) && !/allowlist|auth|pkce|approval|human-in-the-loop/i.test(txt)) {
+    findings.push({ id: "ASI02", severity: "high", issue: "MCP/tool configuration lacks explicit allowlist, OAuth 2.1/PKCE, or human-approval guardrail." });
+  }
+  if (!/audit|log|trace|hash-chain/i.test(txt) && /agent|tool/i.test(txt)) {
+    findings.push({ id: "ASI10", severity: "medium", issue: "Agent/tool snippet lacks explicit audit/telemetry logging marker." });
+  }
+  return {
+    standard: "OWASP Agentic Top 10 (2026) ASI01-ASI10",
+    riskCount: findings.length,
+    status: findings.some((f) => f.severity === "critical") ? "critical" : findings.length ? "review" : "pass",
+    findings
+  };
+}
+
+export function buildSarifFinding(params: {
+  ruleId: string;
+  message: string;
+  level?: "error" | "warning" | "note";
+  uri?: string;
+  toolName?: string;
+  toolVersion?: string;
+}) {
+  return {
+    $schema: "https://json.schemastore.org/sarif-2.1.0.json",
+    version: "2.1.0",
+    runs: [
+      {
+        tool: {
+          driver: {
+            name: params.toolName || "agent-starter-security",
+            version: params.toolVersion || "2.7.0"
+          }
+        },
+        results: [
+          {
+            ruleId: params.ruleId,
+            level: params.level || "warning",
+            message: { text: params.message },
+            locations: params.uri
+              ? [{ physicalLocation: { artifactLocation: { uri: params.uri } } }]
+              : []
+          }
+        ]
+      }
+    ]
   };
 }

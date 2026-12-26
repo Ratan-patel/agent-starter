@@ -247,3 +247,8 @@ Your agent is live on Cloudflare's global network. Messages persist in SQLite, s
 ## License
 
 MIT
+
+## v2.7.0 Security Upgrades
+- Hardened `isSafePublicUrl()` SSRF guard against IPv4-mapped IPv6 (`::ffff:...`), decimal/hex/octal IPv4 obfuscation, CGNAT `100.64.0.0/10`, IPv6 ULA/link-local, trailing dots, and embedded credentials.
+- Added `auditOwaspAgenticRisks()` (OWASP Agentic Top 10 2026 `ASI01–ASI10`) and `buildSarifFinding()` (SARIF 2.1.0) helpers with unit tests.
+- Added GitHub Actions CI workflow (`.github/workflows/ci.yml`).
