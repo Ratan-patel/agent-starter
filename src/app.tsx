@@ -52,9 +52,23 @@ interface Attachment {
   mediaType: string;
 }
 
+const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
+
+function getSafeHttpUrl(raw?: string): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "https:" || parsed.protocol === "http:"
+      ? parsed.toString()
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 function createAttachment(file: File): Attachment {
   return {
-    id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    id: crypto.randomUUID(),
     file,
     preview: URL.createObjectURL(file),
     mediaType: file.type || "application/octet-stream"
@@ -65,7 +79,8 @@ function fileToDataUri(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result as string);
-    reader.onerror = reject;
+    reader.onerror = () =>
+      reject(reader.error ?? new Error("Failed to read file attachment."));
     reader.readAsDataURL(file);
   });
 }
@@ -74,14 +89,33 @@ function fileToDataUri(file: File): Promise<string> {
 
 function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) clearTimeout(timerRef.current);
+    };
+  }, []);
+
   return (
     <button
       type="button"
       className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-kumo-line text-[11px] text-kumo-subtle hover:bg-kumo-control"
       onClick={() => {
-        void navigator.clipboard.writeText(text);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1500);
+        if (!navigator.clipboard?.writeText) return;
+        navigator.clipboard
+          .writeText(text)
+          .then(() => {
+            setCopied(true);
+            if (timerRef.current !== null) clearTimeout(timerRef.current);
+            timerRef.current = setTimeout(() => {
+              setCopied(false);
+              timerRef.current = null;
+            }, 1500);
+          })
+          .catch((err) => {
+            console.error("Failed to copy text:", err);
+          });
       }}
     >
       {copied ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
@@ -103,7 +137,11 @@ function ThemeToggle() {
     const mode = next ? "dark" : "light";
     document.documentElement.setAttribute("data-mode", mode);
     document.documentElement.style.colorScheme = mode;
-    localStorage.setItem("theme", mode);
+    try {
+      localStorage.setItem("theme", mode);
+    } catch {
+      // localStorage may be unavailable in restricted contexts
+    }
   }, [dark]);
 
   return (
@@ -180,15 +218,14 @@ function ToolPartView({
               Approval needed: {toolName}
             </Text>
           </div>
-          <div className="font-mono mb-3">
-            <Text size="xs" variant="secondary">
-              {JSON.stringify(part.input, null, 2)}
-            </Text>
-          </div>
+          <pre className="font-mono text-xs text-kumo-subtle whitespace-pre-wrap overflow-auto max-h-64 mb-3">
+            {JSON.stringify(part.input, null, 2)}
+          </pre>
           <div className="flex gap-2">
             <Button
               variant="primary"
               size="sm"
+              disabled={!approvalId}
               icon={<CheckCircleIcon size={14} />}
               onClick={() => {
                 if (approvalId) {
@@ -201,6 +238,7 @@ function ToolPartView({
             <Button
               variant="secondary"
               size="sm"
+              disabled={!approvalId}
               icon={<XCircleIcon size={14} />}
               onClick={() => {
                 if (approvalId) {
@@ -291,7 +329,21 @@ function Chat() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const attachmentsRef = useRef<Attachment[]>([]);
+  const isSendingRef = useRef(false);
   const toasts = useKumoToastManager();
+
+  useEffect(() => {
+    attachmentsRef.current = attachments;
+  }, [attachments]);
+
+  useEffect(() => {
+    return () => {
+      for (const att of attachmentsRef.current) {
+        URL.revokeObjectURL(att.preview);
+      }
+    };
+  }, []);
   const [mcpState, setMcpState] = useState<MCPServersState>({
     prompts: [],
     resources: [],
@@ -334,7 +386,7 @@ function Chat() {
     )
   });
 
-  // Close MCP panel when clicking outside
+  // Close MCP panel when clicking outside or pressing Escape
   useEffect(() => {
     if (!showMcpPanel) return;
     function handleClickOutside(e: MouseEvent) {
@@ -345,8 +397,17 @@ function Chat() {
         setShowMcpPanel(false);
       }
     }
+    function handleEscape(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setShowMcpPanel(false);
+      }
+    }
     document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleEscape);
+    };
   }, [showMcpPanel]);
 
   const handleAddServer = async () => {
@@ -357,7 +418,14 @@ function Chat() {
       setMcpName("");
       setMcpUrl("");
     } catch (e) {
+      const description =
+        e instanceof Error ? e.message : "Failed to add MCP server.";
       console.error("Failed to add MCP server:", e);
+      toasts.add({
+        title: "Failed to add MCP server",
+        description,
+        timeout: 5000
+      });
     } finally {
       setIsAddingServer(false);
     }
@@ -367,7 +435,14 @@ function Chat() {
     try {
       await agent.stub.removeServer(serverId);
     } catch (e) {
+      const description =
+        e instanceof Error ? e.message : "Failed to remove MCP server.";
       console.error("Failed to remove MCP server:", e);
+      toasts.add({
+        title: "Failed to remove MCP server",
+        description,
+        timeout: 5000
+      });
     }
   };
 
@@ -410,11 +485,29 @@ function Chat() {
     }
   }, [isStreaming]);
 
-  const addFiles = useCallback((files: FileList | File[]) => {
-    const images = Array.from(files).filter((f) => f.type.startsWith("image/"));
-    if (images.length === 0) return;
-    setAttachments((prev) => [...prev, ...images.map(createAttachment)]);
-  }, []);
+  const addFiles = useCallback(
+    (files: FileList | File[]) => {
+      const images = Array.from(files).filter((f) =>
+        f.type.startsWith("image/")
+      );
+      if (images.length === 0) return;
+      const accepted: File[] = [];
+      for (const file of images) {
+        if (file.size > MAX_ATTACHMENT_BYTES) {
+          toasts.add({
+            title: "Attachment too large",
+            description: `${file.name} exceeds the 5 MB limit.`,
+            timeout: 5000
+          });
+        } else {
+          accepted.push(file);
+        }
+      }
+      if (accepted.length === 0) return;
+      setAttachments((prev) => [...prev, ...accepted.map(createAttachment)]);
+    },
+    [toasts]
+  );
 
   const removeAttachment = useCallback((id: string) => {
     setAttachments((prev) => {
@@ -478,26 +571,46 @@ function Chat() {
 
   const send = useCallback(async () => {
     const text = input.trim();
-    if ((!text && attachments.length === 0) || isStreaming) return;
-    setInput("");
-
-    const parts: Array<
-      | { type: "text"; text: string }
-      | { type: "file"; mediaType: string; url: string }
-    > = [];
-    if (text) parts.push({ type: "text", text });
-
-    for (const att of attachments) {
-      const dataUri = await fileToDataUri(att.file);
-      parts.push({ type: "file", mediaType: att.mediaType, url: dataUri });
+    if (
+      (!text && attachments.length === 0) ||
+      isStreaming ||
+      isSendingRef.current
+    ) {
+      return;
     }
+    isSendingRef.current = true;
+    const pendingAttachments = [...attachments];
 
-    for (const att of attachments) URL.revokeObjectURL(att.preview);
-    setAttachments([]);
+    try {
+      const parts: Array<
+        | { type: "text"; text: string }
+        | { type: "file"; mediaType: string; url: string }
+      > = [];
+      if (text) parts.push({ type: "text", text });
 
-    sendMessage({ role: "user", parts });
-    if (textareaRef.current) textareaRef.current.style.height = "auto";
-  }, [input, attachments, isStreaming, sendMessage]);
+      for (const att of pendingAttachments) {
+        const dataUri = await fileToDataUri(att.file);
+        parts.push({ type: "file", mediaType: att.mediaType, url: dataUri });
+      }
+
+      await sendMessage({ role: "user", parts });
+      setInput("");
+      for (const att of pendingAttachments) URL.revokeObjectURL(att.preview);
+      setAttachments([]);
+      if (textareaRef.current) textareaRef.current.style.height = "auto";
+    } catch (err) {
+      const description =
+        err instanceof Error ? err.message : "Failed to send message.";
+      console.error("Send failed:", err);
+      toasts.add({
+        title: "Message not sent",
+        description,
+        timeout: 5000
+      });
+    } finally {
+      isSendingRef.current = false;
+    }
+  }, [input, attachments, isStreaming, sendMessage, toasts]);
 
   const handleExportMarkdown = useCallback(() => {
     if (messages.length === 0) return;
@@ -515,8 +628,10 @@ function Chat() {
     const a = document.createElement("a");
     a.href = url;
     a.download = "agent-chat-export.md";
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }, [messages]);
 
   return (
@@ -690,18 +805,32 @@ function Chat() {
                             </div>
                             <div className="flex items-center gap-1 shrink-0 ml-2">
                               {server.state === "authenticating" &&
-                                server.auth_url && (
+                                getSafeHttpUrl(
+                                  server.auth_url as string | undefined
+                                ) && (
                                   <Button
                                     variant="primary"
                                     size="sm"
                                     icon={<SignInIcon size={12} />}
-                                    onClick={() =>
+                                    onClick={() => {
+                                      const safeUrl = getSafeHttpUrl(
+                                        server.auth_url as string | undefined
+                                      );
+                                      if (!safeUrl) {
+                                        toasts.add({
+                                          title: "Blocked auth URL",
+                                          description:
+                                            "Only http/https OAuth URLs are allowed.",
+                                          timeout: 5000
+                                        });
+                                        return;
+                                      }
                                       window.open(
-                                        server.auth_url as string,
+                                        safeUrl,
                                         "oauth",
-                                        "width=600,height=800"
-                                      )
-                                    }
+                                        "width=600,height=800,noopener,noreferrer"
+                                      );
+                                    }}
                                   >
                                     Auth
                                   </Button>
