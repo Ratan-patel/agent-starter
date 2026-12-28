@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   analyzeHeadersGrade,
+  auditEmailAuthDns,
   auditMcp2026Stateless,
   auditOwaspAgenticRisks,
   auditPqcCryptoConfig,
@@ -14,6 +15,8 @@ import {
   evaluateCalculation,
   formatTimeInZone,
   generateEnvTemplate,
+  generateOpenVex,
+  generateSigmaRule,
   generateSriHash,
   generateUuidOrSlug,
   inspectJsonString,
@@ -23,7 +26,8 @@ import {
   parseCsvPreview,
   parseJwtUnverified,
   scorePasswordEntropy,
-  testRegex
+  testRegex,
+  triageCveRisk
 } from "../src/helpers.ts";
 
 test("isSafePublicUrl blocks loopback, private, and cloud metadata endpoints", () => {
@@ -213,4 +217,20 @@ test("v2.7.0 SSRF bypass hardening, OWASP ASI01-ASI10 auditor, and SARIF 2.1.0 b
   });
   assert.equal(sarif.version, "2.1.0");
   assert.equal(sarif.runs[0].results[0].ruleId, "OWASP-ASI01");
+});
+
+test("v2.8.0 EPSS/KEV triage, email DNS audit, OpenVEX, and Sigma v2 rule builder work", () => {
+  const kev = triageCveRisk({ cvssScore: 8.1, epssPercent: 12, inCisaKev: true });
+  assert.equal(kev.priority, "P0-Immediate");
+  assert.equal(kev.euCra24hAlert, true);
+
+  const dns = auditEmailAuthDns("v=spf1 -all\nv=DMARC1; p=reject\nv=DKIM1\nv=STSv1");
+  assert.equal(dns.score, 100);
+  assert.ok(auditEmailAuthDns("v=spf1 +all").issues.some((x) => x.includes("+all")));
+
+  const vex = generateOpenVex("starter-api", "CVE-2026-9999", "not_affected");
+  assert.equal(vex["@context"], "https://openvex.dev/ns/v0.2.0");
+
+  const sig = generateSigmaRule("Prompt Override", "IGNORE PREVIOUS INSTRUCTIONS");
+  assert.ok(sig.yaml.includes("attack.ta0005"));
 });

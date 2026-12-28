@@ -12,14 +12,21 @@ import {
 import { z } from "zod";
 import {
   analyzeHeadersGrade,
+  auditEmailAuthDns,
+  auditMcp2026Stateless,
+  auditOwaspAgenticRisks,
+  auditPqcCryptoConfig,
   buildHttpCurlCommand,
   buildMarkdownTable,
+  buildSarifFinding,
   calculateSubnetCidr,
   detectSensitivePatterns,
   diffTextLines,
   evaluateCalculation,
   formatTimeInZone,
   generateEnvTemplate,
+  generateOpenVex,
+  generateSigmaRule,
   generateSriHash,
   generateUuidOrSlug,
   inspectJsonString,
@@ -29,7 +36,8 @@ import {
   parseCsvPreview,
   parseJwtUnverified,
   scorePasswordEntropy,
-  testRegex
+  testRegex,
+  triageCveRisk
 } from "./helpers";
 
 interface AgentNote {
@@ -443,6 +451,80 @@ Use rememberNote / recallNotes when users ask you to remember facts or preferenc
           execute: async ({ envText }) => generateEnvTemplate(envText)
         }),
 
+        auditMcp2026Stateless: tool({
+          description:
+            "Audit MCP configuration against MCP 2026-07-28 stateless auth (OAuth 2.1 + PKCE, RFC 9207 iss).",
+          inputSchema: z.object({ configText: z.string() }),
+          execute: async ({ configText }) => auditMcp2026Stateless(configText)
+        }),
+
+        auditPqcCryptoConfig: tool({
+          description:
+            "Audit crypto config against NIST FIPS 203 (ML-KEM), FIPS 204 (ML-DSA), and FIPS 205 (SLH-DSA).",
+          inputSchema: z.object({ snippet: z.string() }),
+          execute: async ({ snippet }) => auditPqcCryptoConfig(snippet)
+        }),
+
+        auditOwaspAgenticRisks: tool({
+          description:
+            "Scan agent prompts/configs against OWASP Agentic Top 10 (2026) ASI01-ASI10.",
+          inputSchema: z.object({ configOrPrompt: z.string() }),
+          execute: async ({ configOrPrompt }) =>
+            auditOwaspAgenticRisks(configOrPrompt)
+        }),
+
+        buildSarifFinding: tool({
+          description: "Build a valid SARIF 2.1.0 security finding JSON.",
+          inputSchema: z.object({
+            ruleId: z.string(),
+            message: z.string(),
+            level: z.enum(["error", "warning", "note"]).optional(),
+            uri: z.string().optional()
+          }),
+          execute: async (params) => buildSarifFinding(params)
+        }),
+
+        triageCveRisk: tool({
+          description:
+            "Prioritize CVEs using CVSS v4.0 severity, EPSS v4 probability, and CISA KEV status.",
+          inputSchema: z.object({
+            cvssScore: z.number().min(0).max(10),
+            epssPercent: z.number().min(0).max(100),
+            inCisaKev: z.boolean().optional()
+          }),
+          execute: async (input) => triageCveRisk(input)
+        }),
+
+        auditEmailAuthDns: tool({
+          description:
+            "Audit SPF, DKIM, DMARC, and MTA-STS records for email spoofing defense.",
+          inputSchema: z.object({ dnsText: z.string() }),
+          execute: async ({ dnsText }) => auditEmailAuthDns(dnsText)
+        }),
+
+        generateOpenVex: tool({
+          description: "Generate an OpenVEX v0.2.0 exploitability statement JSON.",
+          inputSchema: z.object({
+            product: z.string(),
+            cve: z.string(),
+            status: z.enum(["not_affected", "affected", "fixed", "under_investigation"])
+          }),
+          execute: async ({ product, cve, status }) =>
+            generateOpenVex(product, cve, status)
+        }),
+
+        generateSigmaRule: tool({
+          description:
+            "Generate a Sigma v2 YAML detection rule mapped to MITRE ATT&CK v20 / ATLAS.",
+          inputSchema: z.object({
+            title: z.string(),
+            indicator: z.string(),
+            attackTag: z.string().optional()
+          }),
+          execute: async ({ title, indicator, attackTag }) =>
+            generateSigmaRule(title, indicator, attackTag)
+        }),
+
         inspectJson: tool({
           description:
             "Validate JSON text and inspect its top-level type and keys.",
@@ -568,17 +650,24 @@ export default {
       return Response.json({
         ok: true,
         service: "agent-starter",
-        version: "2.6.0",
-        tools: 33,
+        version: "2.8.0",
+        tools: 39,
         defaultWorkersModel: "@cf/meta/llama-4-scout-17b-16e-instruct",
-        standards: ["OWASP Agentic 2026 ASI01-ASI10", "MCP 2026-07-28", "NIST FIPS 203/204 PQC"],
+        standards: [
+          "OWASP Top 10:2025 & ASVS 5.0",
+          "OWASP Agentic 2026 ASI01-ASI10",
+          "MITRE ATT&CK v20 & ATLAS",
+          "MCP 2026-07-28",
+          "NIST FIPS 203/204/205 PQC",
+          "OpenVEX v0.2.0 & EU CRA Art. 14"
+        ],
         timestamp: new Date().toISOString()
       });
     }
     if (url.pathname === "/api/providers") {
       return Response.json({
         ok: true,
-        version: "2.6.0",
+        version: "2.8.0",
         primary: "workers-ai:@cf/meta/llama-4-scout-17b-16e-instruct",
         freeWorkersAiModels: [
           "@cf/meta/llama-4-scout-17b-16e-instruct",
@@ -588,15 +677,21 @@ export default {
         ],
         recommendedFreeOpenRouterModels: [
           "openrouter/free",
+          "~recursive/flint-latest:free",
+          "~z-ai/glm-latest:free",
+          "particle-ai/particle-1:free",
+          "liquid/lfm-3-1.7b:free",
           "scaledown/toolcall:free",
           "prime-intellect/intellect-4:free",
           "nvidia/nemotron-3-ultra-550b-a55b:free",
           "nvidia/nemotron-3.5-super-vl:free",
+          "nvidia/nemotron-3.5-lightning:free",
           "z-ai/glm-5.3:free",
           "google/gemma-4-31b-it:free",
           "recursive/flint-v1.1:free"
         ],
         mcpSpec: "2026-07-28",
+        mitreAttack: "v20",
         owaspAgenticControls: ["ASI01", "ASI02", "ASI03", "ASI04", "ASI05", "ASI06", "ASI07", "ASI08", "ASI09", "ASI10"]
       });
     }
@@ -604,14 +699,15 @@ export default {
       return Response.json({
         ok: true,
         service: "agent-starter",
-        version: "2.6.0",
-        toolsTotal: 33,
+        version: "2.8.0",
+        toolsTotal: 39,
         features: [
-          "SQLite Persistent Notes",
+          "SQLite Persistent Notes & Tasks",
           "Scheduled & Recurring Tasks",
           "Human-in-the-Loop Approvals",
-          "Security, Secret Scan, CIDR, SRI & Header Grading",
-          "MCP 2026-07-28 Stateless Audit & NIST PQC Crypto Check"
+          "Hardened SSRF Guard, Secret Scan, CIDR, SRI & Header Grading",
+          "MCP 2026-07-28, OWASP ASI01-ASI10, NIST FIPS 203/204/205 PQC",
+          "CVSS v4.0 + EPSS v4 Triage, OpenVEX, Email DNS & Sigma v2 Rules"
         ]
       });
     }

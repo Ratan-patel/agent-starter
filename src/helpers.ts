@@ -596,7 +596,7 @@ export function auditPqcCryptoConfig(snippet: string) {
   if (/\btlsv?1(?:\.[01])?(?!\.\d)\b/i.test(txt)) weak.push("legacy-tls");
   const pqcReady = /ml-?kem|x25519mlkem768|ml-?dsa|slh-?dsa/i.test(txt);
   return {
-    standards: ["FIPS 203 ML-KEM", "FIPS 204 ML-DSA"],
+    standards: ["FIPS 203 ML-KEM", "FIPS 204 ML-DSA", "FIPS 205 SLH-DSA"],
     pqcReady,
     weak,
     status: weak.length ? "upgrade-required" : pqcReady ? "pqc-ready" : "review"
@@ -645,7 +645,7 @@ export function buildSarifFinding(params: {
         tool: {
           driver: {
             name: params.toolName || "agent-starter-security",
-            version: params.toolVersion || "2.7.0"
+            version: params.toolVersion || "2.8.0"
           }
         },
         results: [
@@ -660,5 +660,101 @@ export function buildSarifFinding(params: {
         ]
       }
     ]
+  };
+}
+
+export function triageCveRisk(input: {
+  cvssScore: number;
+  epssPercent: number;
+  inCisaKev?: boolean;
+}) {
+  const cvss = Math.min(10, Math.max(0, Number(input.cvssScore) || 0));
+  const epss = Math.min(100, Math.max(0, Number(input.epssPercent) || 0));
+  const kev = Boolean(input.inCisaKev);
+  const priority =
+    kev || (cvss >= 9 && epss >= 20)
+      ? "P0-Immediate"
+      : cvss >= 7 || epss >= 10
+        ? "P1-7d"
+        : cvss >= 4 || epss >= 1
+          ? "P2-30d"
+          : "P3-Backlog";
+  return {
+    standard: "CVSS v4.0 + EPSS v4 + CISA KEV",
+    cvssScore: cvss,
+    epssPercent: epss,
+    inCisaKev: kev,
+    priority,
+    euCra24hAlert: kev
+  };
+}
+
+export function auditEmailAuthDns(dnsText: string) {
+  const t = String(dnsText || "");
+  const spf = /v=spf1\b/i.test(t);
+  const hardFail = /-all\b/i.test(t);
+  const plusAll = /\+all\b/i.test(t);
+  const dmarc = /v=dmarc1\b/i.test(t);
+  const dmarcEnforced = /p=(?:reject|quarantine)\b/i.test(t);
+  const dkim = /v=dkim1\b|_domainkey/i.test(t);
+  const mtaSts = /v=STSv1\b|_mta-sts/i.test(t);
+  const issues: string[] = [];
+  if (!spf) issues.push("Missing SPF (v=spf1).");
+  else if (plusAll) issues.push("SPF '+all' allows spoofing.");
+  else if (!hardFail) issues.push("Prefer SPF '-all'.");
+  if (!dmarc) issues.push("Missing DMARC (v=DMARC1).");
+  else if (!dmarcEnforced) issues.push("DMARC policy is p=none.");
+  if (!dkim) issues.push("No DKIM marker found.");
+  if (!mtaSts) issues.push("Add MTA-STS (v=STSv1) for mail transport TLS.");
+  const score = Math.max(
+    0,
+    100 -
+      (spf ? 0 : 25) -
+      (plusAll ? 35 : hardFail ? 0 : 10) -
+      (dmarc ? 0 : 25) -
+      (dmarcEnforced ? 0 : 15) -
+      (dkim ? 0 : 15) -
+      (mtaSts ? 0 : 10)
+  );
+  return { score, spf, dmarc, dkim, mtaSts, issues };
+}
+
+export function generateOpenVex(product: string, cve: string, status: "not_affected" | "affected" | "fixed" | "under_investigation") {
+  const safeCve = cve.trim().toUpperCase().replace(/[^A-Z0-9-]/g, "") || "CVE-2026-0000";
+  return {
+    "@context": "https://openvex.dev/ns/v0.2.0",
+    "@id": `https://ratan-patel.github.io/vex/${safeCve.toLowerCase()}`,
+    author: "agent-starter",
+    timestamp: new Date().toISOString(),
+    version: 1,
+    statements: [
+      {
+        vulnerability: { name: safeCve },
+        products: [{ "@id": `pkg:generic/${product.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "-") || "app"}` }],
+        status
+      }
+    ]
+  };
+}
+
+export function generateSigmaRule(title: string, indicator: string, attackTag = "attack.ta0005") {
+  const cleanTitle = title.trim().replace(/[\r\n:]+/g, " ").slice(0, 120) || "Detection Rule";
+  const cleanInd = indicator.trim().replace(/[\r\n"]+/g, " ").slice(0, 200);
+  const tag = attackTag.toLowerCase().replace(/[^a-z0-9._-]/g, "");
+  return {
+    standard: "Sigma v2 + MITRE ATT&CK v20",
+    yaml: [
+      `title: ${cleanTitle}`,
+      `status: experimental`,
+      `tags:`,
+      `  - ${tag}`,
+      `logsource:`,
+      `  category: ai_gateway`,
+      `detection:`,
+      `  selection:`,
+      `    message|contains: "${cleanInd}"`,
+      `  condition: selection`,
+      `level: high`
+    ].join("\n")
   };
 }
