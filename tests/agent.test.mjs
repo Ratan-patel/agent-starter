@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import {
   APP_VERSION,
   analyzeHeadersGrade,
+  auditEmailAuthDns,
   auditMcp2026Stateless,
   auditOwaspAgenticRisks,
   auditPqcCryptoConfig,
@@ -19,6 +20,8 @@ import {
   evaluateCalculation,
   formatTimeInZone,
   generateEnvTemplate,
+  generateOpenVex,
+  generateSigmaRule,
   generateSriHash,
   generateUuidOrSlug,
   inspectJsonString,
@@ -29,7 +32,8 @@ import {
   parseJwtUnverified,
   safeFetchPublicUrl,
   scorePasswordEntropy,
-  testRegex
+  testRegex,
+  triageCveRisk
 } from "../src/helpers.ts";
 
 const repoRoot = path.resolve(
@@ -37,7 +41,7 @@ const repoRoot = path.resolve(
   ".."
 );
 
-test("version sync, wrangler observability/routing, and 35 registered tools match single source of truth", () => {
+test("version sync, wrangler observability/routing, and 39 registered tools match single source of truth", () => {
   const pkg = JSON.parse(
     fs.readFileSync(path.join(repoRoot, "package.json"), "utf8")
   );
@@ -55,13 +59,17 @@ test("version sync, wrangler observability/routing, and 35 registered tools matc
   const catalogNames = [...catalogMatch[1].matchAll(/name:\s*"([^"]+)"/g)].map(
     (m) => m[1]
   );
-  assert.equal(catalogNames.length, 35);
-  assert.equal(new Set(catalogNames).size, 35);
+  assert.equal(catalogNames.length, 39);
+  assert.equal(new Set(catalogNames).size, 39);
   for (const requiredTool of [
     "auditOwaspAgenticRisks",
     "auditMcp2026Stateless",
     "auditPqcCryptoConfig",
-    "buildSarifReport"
+    "buildSarifReport",
+    "triageCveRisk",
+    "auditEmailAuthDns",
+    "generateOpenVex",
+    "generateSigmaRule"
   ]) {
     assert.ok(
       catalogNames.includes(requiredTool),
@@ -675,4 +683,31 @@ test("buildSarifReport and buildSarifFinding produce valid SARIF 2.1.0 schema wi
   assert.equal(single.version, "2.1.0");
   assert.equal(single.runs[0].results[0].ruleId, "OWASP-ASI05");
   assert.equal(single.runs[0].results[0].ruleIndex, 0);
+});
+
+test("v2.8.0 EPSS/KEV triage, email DNS audit, OpenVEX, and Sigma v2 rule builder work", () => {
+  const kev = triageCveRisk({
+    cvssScore: 8.1,
+    epssPercent: 12,
+    inCisaKev: true
+  });
+  assert.equal(kev.priority, "P0-Immediate");
+  assert.equal(kev.euCra24hAlert, true);
+
+  const dns = auditEmailAuthDns(
+    "v=spf1 -all\nv=DMARC1; p=reject\nv=DKIM1\nv=STSv1"
+  );
+  assert.equal(dns.score, 100);
+  assert.ok(
+    auditEmailAuthDns("v=spf1 +all").issues.some((x) => x.includes("+all"))
+  );
+
+  const vex = generateOpenVex("starter-api", "CVE-2026-9999", "not_affected");
+  assert.equal(vex["@context"], "https://openvex.dev/ns/v0.2.0");
+
+  const sig = generateSigmaRule(
+    "Prompt Override",
+    "IGNORE PREVIOUS INSTRUCTIONS"
+  );
+  assert.ok(sig.yaml.includes("attack.ta0005"));
 });

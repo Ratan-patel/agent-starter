@@ -13,6 +13,7 @@ import { z } from "zod";
 import {
   APP_VERSION,
   analyzeHeadersGrade,
+  auditEmailAuthDns,
   auditMcp2026Stateless,
   auditOwaspAgenticRisks,
   auditPqcCryptoConfig,
@@ -25,6 +26,8 @@ import {
   evaluateCalculation,
   formatTimeInZone,
   generateEnvTemplate,
+  generateOpenVex,
+  generateSigmaRule,
   generateSriHash,
   generateUuidOrSlug,
   inspectJsonString,
@@ -35,7 +38,8 @@ import {
   parseJwtUnverified,
   safeFetchPublicUrl,
   scorePasswordEntropy,
-  testRegex
+  testRegex,
+  triageCveRisk
 } from "./helpers";
 
 interface AgentNote {
@@ -257,6 +261,33 @@ const TOOL_CATALOG = [
       "Build a SARIF 2.1.0 multi-result report with rules and deterministic fingerprints"
   },
   {
+    name: "triageCveRisk",
+    category: "security",
+    execution: "server",
+    description:
+      "Prioritize CVEs using CVSS v4.0 severity, EPSS v4 probability, and CISA KEV status"
+  },
+  {
+    name: "auditEmailAuthDns",
+    category: "security",
+    execution: "server",
+    description:
+      "Audit SPF, DKIM, DMARC, and MTA-STS records for email spoofing defense"
+  },
+  {
+    name: "generateOpenVex",
+    category: "security",
+    execution: "server",
+    description: "Generate an OpenVEX v0.2.0 exploitability statement JSON"
+  },
+  {
+    name: "generateSigmaRule",
+    category: "security",
+    execution: "server",
+    description:
+      "Generate a Sigma v2 YAML detection rule mapped to MITRE ATT&CK v20 / ATLAS"
+  },
+  {
     name: "scheduleTask",
     category: "scheduling",
     execution: "server",
@@ -280,9 +311,12 @@ type BuiltInToolName = (typeof TOOL_CATALOG)[number]["name"];
 
 const DEFAULT_WORKERS_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct";
 const SECURITY_STANDARDS = [
+  "OWASP Top 10:2025 & ASVS 5.0",
   "OWASP Agentic 2026 ASI01-ASI10",
+  "MITRE ATT&CK v20 & ATLAS",
   "MCP 2026-07-28",
   "NIST FIPS 203/204/205 PQC",
+  "OpenVEX v0.2.0 & EU CRA Art. 14",
   "SARIF 2.1.0"
 ] as const;
 
@@ -810,6 +844,53 @@ export class ChatAgent extends AIChatAgent<Env> {
         execute: async (params) => buildSarifReport(params)
       }),
 
+      triageCveRisk: tool({
+        description:
+          "Prioritize CVEs using CVSS v4.0 severity, EPSS v4 probability, and CISA KEV status.",
+        inputSchema: z.object({
+          cvssScore: z.number().min(0).max(10),
+          epssPercent: z.number().min(0).max(100),
+          inCisaKev: z.boolean().optional()
+        }),
+        execute: async (input) => triageCveRisk(input)
+      }),
+
+      auditEmailAuthDns: tool({
+        description:
+          "Audit SPF, DKIM, DMARC, and MTA-STS records for email spoofing defense.",
+        inputSchema: z.object({ dnsText: z.string() }),
+        execute: async ({ dnsText }) => auditEmailAuthDns(dnsText)
+      }),
+
+      generateOpenVex: tool({
+        description:
+          "Generate an OpenVEX v0.2.0 exploitability statement JSON.",
+        inputSchema: z.object({
+          product: z.string(),
+          cve: z.string(),
+          status: z.enum([
+            "not_affected",
+            "affected",
+            "fixed",
+            "under_investigation"
+          ])
+        }),
+        execute: async ({ product, cve, status }) =>
+          generateOpenVex(product, cve, status)
+      }),
+
+      generateSigmaRule: tool({
+        description:
+          "Generate a Sigma v2 YAML detection rule mapped to MITRE ATT&CK v20 / ATLAS.",
+        inputSchema: z.object({
+          title: z.string(),
+          indicator: z.string(),
+          attackTag: z.string().optional()
+        }),
+        execute: async ({ title, indicator, attackTag }) =>
+          generateSigmaRule(title, indicator, attackTag)
+      }),
+
       scheduleTask: tool({
         description:
           "Schedule a task to be executed at a later time. Use this when the user asks to be reminded or wants something done later.",
@@ -954,15 +1035,21 @@ export default {
         ],
         recommendedFreeOpenRouterModels: [
           "openrouter/free",
+          "~recursive/flint-latest:free",
+          "~z-ai/glm-latest:free",
+          "particle-ai/particle-1:free",
+          "liquid/lfm-3-1.7b:free",
           "scaledown/toolcall:free",
           "prime-intellect/intellect-4:free",
           "nvidia/nemotron-3-ultra-550b-a55b:free",
           "nvidia/nemotron-3.5-super-vl:free",
+          "nvidia/nemotron-3.5-lightning:free",
           "z-ai/glm-5.3:free",
           "google/gemma-4-31b-it:free",
           "recursive/flint-v1.1:free"
         ],
         mcpSpec: "2026-07-28",
+        mitreAttack: "v20",
         pqcStandards: [
           "FIPS 203 ML-KEM",
           "FIPS 204 ML-DSA",
@@ -996,6 +1083,7 @@ export default {
           "OWASP Agentic Top 10 (2026) ASI01-ASI10 Negation-Aware Auditor",
           "MCP 2026-07-28 Stateless, RFC 9728/9207/8707 & Tool-Poisoning Auditor",
           "NIST FIPS 203/204/205 PQC Readiness & CBOM Auditor",
+          "CVSS v4.0 + EPSS v4 + CISA KEV Triage, OpenVEX v0.2.0, Email DNS & Sigma v2 Rules",
           "SARIF 2.1.0 Multi-Result Report Builder",
           "Hardened SSRF Guard, Secret Scanner, CIDR, SRI & Header Grading"
         ]
