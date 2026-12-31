@@ -1,6 +1,6 @@
 {
   "name": "agent-starter",
-  "version": "1.0.0",
+  "version": "2.8.0",
   "private": true,
   "description": "Starter template for building AI chat agents on Cloudflare",
   "keywords": [
@@ -51,9 +51,8 @@
   },
   "allowScripts": {
     "core-js-pure@3.49.0": true,
-    "esbuild@0.28.1": true,
-    "workerd@1.20260721.1": true,
-    "sharp@0.34.5": true,
+    "esbuild@0.28.2": true,
+    "workerd@1.20261217.1": true,
     "fsevents@2.3.3": true
   }
 }
